@@ -239,3 +239,32 @@ def GENERIC_REACTION_WHEEL_prepare_ast()
     teardown_RW()
 end
 
+#
+# cFS v7 CI_LAB drops a command whose CCSDS length does not match the size of the
+# datagram it arrived in, before the command reaches the app, and reports the drop
+# with event 8 (CI_LAB_INGEST_LEN_ERR_EID). Send the command and wait for that event.
+#
+def cmd_expect_ci_lab_len_drop(command, timeout = 5)
+    id = subscribe_packet_data([["CFS", "CFE_EVS_PACKET"]])
+    begin
+        cmd(command)
+        deadline = Time.now + timeout
+        while Time.now < deadline
+            begin
+                packet = get_packet(id, true)
+            rescue ThreadError
+                # No new event yet
+                sleep(0.1)
+                next
+            end
+            next if packet.nil?
+            if packet.read("PACKETID_APPNAME") == "CI_LAB_APP" and packet.read("PACKETID_EVENTID") == 8
+                puts "CI_LAB dropped the command as expected: #{packet.read("MESSAGE").strip}"
+                return
+            end
+        end
+        raise CheckError, "No CI_LAB length mismatch event (EID 8) within #{timeout} s for: #{command}"
+    ensure
+        unsubscribe_packet_data(id)
+    end
+end
